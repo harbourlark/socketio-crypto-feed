@@ -1,6 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Server } from 'socket.io';
+import { publicClientCacheSize } from './clients.js';
 import {
   EXCHANGE_INFOS,
   comparePricesAcrossExchanges,
@@ -8,16 +9,22 @@ import {
   fetchHyperliquidCandles,
   fetchHyperliquidPerps,
   fetchOrderBook,
-  normalizeBase,
 } from './exchanges.js';
-import { HyperliquidMidRelay, coinRoom } from './feed.js';
+import { COIN_ROOM_PREFIX, HyperliquidMidRelay, coinRoom } from './feed.js';
 import {
-  ALL_EXCHANGES,
-  VALID_CANDLE_INTERVALS,
-  type ClientToServerEvents,
-  type ExchangeId,
-  type ServerToClientEvents,
-} from './types.js';
+  validateAddress,
+  validateCoins,
+  validateDepth,
+  validateExchange,
+  validateExchanges,
+  validateInterval,
+  validateLimit,
+  validatePort,
+  validateSymbol,
+  validateThrottleMs,
+  validateTimeoutMs,
+} from './validation.js';
+import type { ClientToServerEvents, ServerToClientEvents } from './types.js';
 
 export interface CryptoFeedServerOptions {
   readonly port?: number;
@@ -32,14 +39,6 @@ export interface CryptoFeedServer {
   readonly relay: HyperliquidMidRelay;
   readonly listen: () => Promise<{ readonly host: string; readonly port: number; readonly url: string }>;
   readonly close: () => Promise<void>;
-}
-
-const VALID_EXCHANGE_SET = new Set<string>(ALL_EXCHANGES);
-const VALID_INTERVAL_SET = new Set<string>(VALID_CANDLE_INTERVALS);
-const ETH_ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
-
-function isExchangeId(value: string): value is ExchangeId {
-  return VALID_EXCHANGE_SET.has(value);
 }
 
 function toErrorMessage(err: unknown): string {
@@ -96,7 +95,9 @@ const DEMO_HTML = `<!doctype html>
       loadCompare();
     });
     socket.on('mids:coin', (ev) => {
-      if (cells[ev.coin]) cells[ev.coin].textContent = '$' + Number(ev.mid).toLocaleString(undefined, { maximumFractionDigits: 4 });
+      if (cells[ev.coin]) {
+        cells[ev.coin].textContent = '$' + Number(ev.mid).toLocaleString(undefined, { maximumFractionDigits: 4 });
+      }
     });
     function loadCompare() {
       socket.emit('prices:compare', { symbol: 'BTC' }, (res) => {
@@ -115,18 +116,21 @@ const DEMO_HTML = `<!doctype html>
 </html>`;
 
 export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): CryptoFeedServer {
-  const port = options.port ?? 3100;
-  const host = options.host ?? '127.0.0.1';
+  const port = validatePort(options.port, 3100);
+  const host = options.host?.trim() || '127.0.0.1';
+  const throttleMs = validateThrottleMs(options.throttleMs, 200);
 
   let relayRef: HyperliquidMidRelay | null = null;
   let ioRef: Server<ClientToServerEvents, ServerToClientEvents> | null = null;
+  let closed = false;
 
   const httpServer = http.createServer((req, res) => {
-    const url = req.url ?? '/';
-    if (url === '/health') {
+    const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (pathname === '/health') {
       const payload = JSON.stringify({
         ok: true,
         exchanges: EXCHANGE_INFOS.length,
+        cachedClients: publicClientCacheSize(),
         connectedClients: ioRef ? ioRef.engine.clientsCount : 0,
         hyperliquidStreamActive: relayRef ? relayRef.active : false,
         subscribedCoins: relayRef ? relayRef.getActiveCoins() : [],
@@ -136,7 +140,7 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
       return;
     }
 
-    if (url === '/' || url === '/index.html') {
+    if (pathname === '/' || pathname === '/index.html') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(DEMO_HTML);
       return;
@@ -153,7 +157,7 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
   });
   ioRef = io;
 
-  const relay = new HyperliquidMidRelay(io, options.throttleMs ?? 200);
+  const relay = new HyperliquidMidRelay(io, throttleMs);
   relayRef = relay;
 
   io.on('connection', (socket) => {
@@ -171,23 +175,10 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
     socket.on('prices:compare', async (req, ack) => {
       if (typeof ack !== 'function') return;
       try {
-        if (!req || typeof req.symbol !== 'string' || req.symbol.trim().length === 0) {
-          ack({ ok: false, error: 'symbol is required' });
-          return;
-        }
-        if (req.exchanges) {
-          for (const ex of req.exchanges) {
-            if (!isExchangeId(ex)) {
-              ack({ ok: false, error: `Unsupported exchange: ${String(ex)}` });
-              return;
-            }
-          }
-        }
-        const data = await comparePricesAcrossExchanges(
-          req.symbol,
-          req.exchanges,
-          req.timeoutMs ?? 8_000,
-        );
+        const symbol = validateSymbol(req?.symbol);
+        const exchanges = validateExchanges(req?.exchanges);
+        const timeoutMs = validateTimeoutMs(req?.timeoutMs, 8_000);
+        const data = await comparePricesAcrossExchanges(symbol, exchanges, timeoutMs);
         ack({ ok: true, data });
       } catch (err: unknown) {
         ack({ ok: false, error: toErrorMessage(err) });
@@ -197,15 +188,10 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
     socket.on('orderbook:get', async (req, ack) => {
       if (typeof ack !== 'function') return;
       try {
-        if (!req || typeof req.exchange !== 'string' || !isExchangeId(req.exchange)) {
-          ack({ ok: false, error: `Unsupported exchange: ${String(req?.exchange)}` });
-          return;
-        }
-        if (typeof req.symbol !== 'string' || req.symbol.trim().length === 0) {
-          ack({ ok: false, error: 'symbol is required' });
-          return;
-        }
-        const data = await fetchOrderBook(req.exchange, req.symbol, req.depth ?? 10);
+        const exchange = validateExchange(req?.exchange);
+        const symbol = validateSymbol(req?.symbol);
+        const depth = validateDepth(req?.depth, 10);
+        const data = await fetchOrderBook(exchange, symbol, depth);
         ack({ ok: true, data });
       } catch (err: unknown) {
         ack({ ok: false, error: toErrorMessage(err) });
@@ -215,7 +201,11 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
     socket.on('hyperliquid:perps', async (req, ack) => {
       if (typeof ack !== 'function') return;
       try {
-        const data = await fetchHyperliquidPerps(req?.coins);
+        const coins =
+          req?.coins === undefined
+            ? undefined
+            : validateCoins(req.coins, { allowEmpty: true, field: 'coins' });
+        const data = await fetchHyperliquidPerps(coins);
         ack({ ok: true, data });
       } catch (err: unknown) {
         ack({ ok: false, error: toErrorMessage(err) });
@@ -225,16 +215,10 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
     socket.on('hyperliquid:candles', async (req, ack) => {
       if (typeof ack !== 'function') return;
       try {
-        if (!req || typeof req.coin !== 'string' || req.coin.trim().length === 0) {
-          ack({ ok: false, error: 'coin is required' });
-          return;
-        }
-        const interval = req.interval ?? '1h';
-        if (!VALID_INTERVAL_SET.has(interval)) {
-          ack({ ok: false, error: `Unsupported candle interval: ${String(interval)}` });
-          return;
-        }
-        const data = await fetchHyperliquidCandles(req.coin, interval, req.limit ?? 24);
+        const coin = validateSymbol(req?.coin, 'coin');
+        const interval = validateInterval(req?.interval, '1h');
+        const limit = validateLimit(req?.limit, 24);
+        const data = await fetchHyperliquidCandles(coin, interval, limit);
         ack({ ok: true, data });
       } catch (err: unknown) {
         ack({ ok: false, error: toErrorMessage(err) });
@@ -244,11 +228,8 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
     socket.on('hyperliquid:account', async (req, ack) => {
       if (typeof ack !== 'function') return;
       try {
-        if (!req || typeof req.address !== 'string' || !ETH_ADDRESS_RE.test(req.address)) {
-          ack({ ok: false, error: 'Invalid Ethereum address (expected 0x + 40 hex chars)' });
-          return;
-        }
-        const data = await fetchHyperliquidAccount(req.address);
+        const address = validateAddress(req?.address);
+        const data = await fetchHyperliquidAccount(address);
         ack({ ok: true, data });
       } catch (err: unknown) {
         ack({ ok: false, error: toErrorMessage(err) });
@@ -257,17 +238,7 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
 
     socket.on('mids:subscribe', async (coins, ack) => {
       try {
-        const normalized = [
-          ...new Set(
-            (Array.isArray(coins) ? coins : [])
-              .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
-              .map(normalizeBase),
-          ),
-        ];
-        if (normalized.length === 0) {
-          ack?.({ ok: false, error: 'At least one coin symbol is required' });
-          return;
-        }
+        const normalized = validateCoins(coins, { allowEmpty: false, field: 'coins' });
 
         for (const coin of normalized) {
           await socket.join(coinRoom(coin));
@@ -291,15 +262,15 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
 
     socket.on('mids:unsubscribe', async (coins, ack) => {
       try {
-        const normalized = [
-          ...new Set(
-            (Array.isArray(coins) ? coins : [])
-              .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
-              .map(normalizeBase),
-          ),
-        ];
+        const normalized = validateCoins(coins, { allowEmpty: false, field: 'coins' });
         for (const coin of normalized) {
           await socket.leave(coinRoom(coin));
+        }
+        const stillSubscribed = [...socket.rooms].some((room) =>
+          room.startsWith(COIN_ROOM_PREFIX),
+        );
+        if (!stillSubscribed) {
+          await socket.leave('mids:all');
         }
         relay.stopIfIdle();
         ack?.({ ok: true, data: { unsubscribed: normalized } });
@@ -328,6 +299,8 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
         });
       }),
     close: async () => {
+      if (closed) return;
+      closed = true;
       relay.stop();
       await new Promise<void>((resolve) => {
         io.close(() => {
