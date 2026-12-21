@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (2026-12-21)
+
+- Added pure market-data analytics module (`src/analytics.ts`, subpath export `socketio-crypto-feed/analytics`): `computeOrderBookImbalance`, `rankHyperliquidFundingExtremes`, and `summariseCrossExchangeArbitrage`.
+- Added 3 new typed Socket.IO v4 events and matching `CryptoFeedClient` methods: `orderbook:imbalance` (`getOrderBookImbalance`), `hyperliquid:funding-extremes` (`getHyperliquidFundingExtremes`), and `prices:summary` (`getPricesSummary`), plus `onFeedStatus` listener helper.
+- Added `validateMinVolumeUsd` and `validateTopN` strict input validators.
+- Added zero-network `node:test` unit and local Socket.IO handshake test suite (`test/feed.test.mjs`), wired into `npm test`, `prepublishOnly`, and GitHub Actions CI (Node 20 and 22).
+- Expanded live zero-key mainnet smoke suite to 13 checks covering all 10 active Siebly SDKs and all new v0.2.0 events.
+
 ## 0.1.1 (2026-12-21)
 
 - Added lazy per-exchange public Siebly SDK REST client cache (`src/clients.ts`) so all 10 exchanges reuse one public REST client across Socket.IO events.

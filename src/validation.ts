@@ -157,3 +157,19 @@ export function validateThrottleMs(raw: unknown, fallback = 200): number {
   }
   return Math.round(raw);
 }
+
+export function validateMinVolumeUsd(raw: unknown, fallback = 0): number {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+    throw new ValidationError('minDayVolumeUsd must be a non-negative finite number');
+  }
+  return raw;
+}
+
+export function validateTopN(raw: unknown, fallback = 5, max = 50): number {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || raw > max) {
+    throw new ValidationError(`limit must be an integer between 1 and ${max}`);
+  }
+  return raw;
+}

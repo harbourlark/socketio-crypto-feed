@@ -1,6 +1,11 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Server } from 'socket.io';
+import {
+  computeOrderBookImbalance,
+  rankHyperliquidFundingExtremes,
+  summariseCrossExchangeArbitrage,
+} from './analytics.js';
 import { publicClientCacheSize } from './clients.js';
 import {
   EXCHANGE_INFOS,
@@ -19,10 +24,12 @@ import {
   validateExchanges,
   validateInterval,
   validateLimit,
+  validateMinVolumeUsd,
   validatePort,
   validateSymbol,
   validateThrottleMs,
   validateTimeoutMs,
+  validateTopN,
 } from './validation.js';
 import type { ClientToServerEvents, ServerToClientEvents } from './types.js';
 
@@ -185,6 +192,19 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
       }
     });
 
+    socket.on('prices:summary', async (req, ack) => {
+      if (typeof ack !== 'function') return;
+      try {
+        const symbol = validateSymbol(req?.symbol);
+        const exchanges = validateExchanges(req?.exchanges);
+        const timeoutMs = validateTimeoutMs(req?.timeoutMs, 8_000);
+        const comparison = await comparePricesAcrossExchanges(symbol, exchanges, timeoutMs);
+        ack({ ok: true, data: summariseCrossExchangeArbitrage(comparison) });
+      } catch (err: unknown) {
+        ack({ ok: false, error: toErrorMessage(err) });
+      }
+    });
+
     socket.on('orderbook:get', async (req, ack) => {
       if (typeof ack !== 'function') return;
       try {
@@ -193,6 +213,19 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
         const depth = validateDepth(req?.depth, 10);
         const data = await fetchOrderBook(exchange, symbol, depth);
         ack({ ok: true, data });
+      } catch (err: unknown) {
+        ack({ ok: false, error: toErrorMessage(err) });
+      }
+    });
+
+    socket.on('orderbook:imbalance', async (req, ack) => {
+      if (typeof ack !== 'function') return;
+      try {
+        const exchange = validateExchange(req?.exchange);
+        const symbol = validateSymbol(req?.symbol);
+        const depth = validateDepth(req?.depth, 10);
+        const book = await fetchOrderBook(exchange, symbol, depth);
+        ack({ ok: true, data: computeOrderBookImbalance(book) });
       } catch (err: unknown) {
         ack({ ok: false, error: toErrorMessage(err) });
       }
@@ -207,6 +240,21 @@ export function createCryptoFeedServer(options: CryptoFeedServerOptions = {}): C
             : validateCoins(req.coins, { allowEmpty: true, field: 'coins' });
         const data = await fetchHyperliquidPerps(coins);
         ack({ ok: true, data });
+      } catch (err: unknown) {
+        ack({ ok: false, error: toErrorMessage(err) });
+      }
+    });
+
+    socket.on('hyperliquid:funding-extremes', async (req, ack) => {
+      if (typeof ack !== 'function') return;
+      try {
+        const limit = validateTopN(req?.limit, 5, 50);
+        const minDayVolumeUsd = validateMinVolumeUsd(req?.minDayVolumeUsd, 0);
+        const perps = await fetchHyperliquidPerps();
+        ack({
+          ok: true,
+          data: rankHyperliquidFundingExtremes(perps, { limit, minDayVolumeUsd }),
+        });
       } catch (err: unknown) {
         ack({ ok: false, error: toErrorMessage(err) });
       }

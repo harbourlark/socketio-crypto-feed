@@ -46,14 +46,14 @@ async function main(): Promise<void> {
 
     const missingRes = await fetch(`${url}/does-not-exist`);
     assert.equal(missingRes.status, 404);
-    console.log(`[1/10] PASS HTTP routes -> /health ok=true (10 exchanges), / HTML 200, 404 JSON`);
+    console.log(`[1/13] PASS HTTP routes -> /health ok=true (10 exchanges), / HTML 200, 404 JSON`);
 
     await client.connect();
 
     // 2. exchanges:list
     const exchanges = await client.listExchanges();
     assert.equal(exchanges.length, 10);
-    console.log(`[2/10] PASS exchanges:list -> ${exchanges.length}/10 active Siebly SDK exchanges`);
+    console.log(`[2/13] PASS exchanges:list -> ${exchanges.length}/10 active Siebly SDK exchanges`);
 
     // 3. prices:compare across all 10 active Siebly SDKs + lazy client cache warm-up
     const comparison = await client.comparePrices({ symbol: 'BTC', timeoutMs: 10_000 });
@@ -67,7 +67,7 @@ async function main(): Promise<void> {
     const low = comparison.tickers[0];
     const high = comparison.tickers[comparison.tickers.length - 1];
     console.log(
-      `[3/10] PASS prices:compare(BTC) -> ${comparison.tickers.length}/10 ok, 0 errors, cache=${publicClientCacheSize()}/10, low ${low?.exchange} ${low?.midPrice} -> high ${high?.exchange} ${high?.midPrice}, spread ${comparison.crossExchangeSpreadBps} bps`,
+      `[3/13] PASS prices:compare(BTC) -> ${comparison.tickers.length}/10 ok, 0 errors, cache=${publicClientCacheSize()}/10, low ${low?.exchange} ${low?.midPrice} -> high ${high?.exchange} ${high?.midPrice}, spread ${comparison.crossExchangeSpreadBps} bps`,
     );
 
     // 4. Deduplicated subset comparison reuses cached clients
@@ -80,35 +80,35 @@ async function main(): Promise<void> {
     assert.equal(subset.tickers.length, 2);
     assert.equal(publicClientCacheSize(), 10);
     console.log(
-      `[4/10] PASS prices:compare(ETH-USDT dedup) -> 2 unique venues, cache reused (${publicClientCacheSize()}/10)`,
+      `[4/13] PASS prices:compare(ETH-USDT dedup) -> 2 unique venues, cache reused (${publicClientCacheSize()}/10)`,
     );
 
     // 5. orderbook:get on Hyperliquid ETH
     const book = await client.getOrderBook({ exchange: 'hyperliquid', symbol: 'ETH', depth: 5 });
     assert.ok(book.bids.length > 0 && book.asks.length > 0);
     console.log(
-      `[5/10] PASS orderbook:get(hyperliquid, ETH, 5) -> bid ${book.bids[0]?.price} / ask ${book.asks[0]?.price} (${book.spreadBps} bps)`,
+      `[5/13] PASS orderbook:get(hyperliquid, ETH, 5) -> bid ${book.bids[0]?.price} / ask ${book.asks[0]?.price} (${book.spreadBps} bps)`,
     );
 
     // 6. hyperliquid:perps with coin deduplication
     const perps = await client.getHyperliquidPerps({ coins: ['BTC', 'ETH', 'SOL', 'HYPE', 'btc'] });
     assert.equal(perps.length, 4);
     console.log(
-      `[6/10] PASS hyperliquid:perps -> ${perps.map((p) => `${p.coin} ${p.markPrice} (${p.fundingAprPercent}% APR)`).join(', ')}`,
+      `[6/13] PASS hyperliquid:perps -> ${perps.map((p) => `${p.coin} ${p.markPrice} (${p.fundingAprPercent}% APR)`).join(', ')}`,
     );
 
     // 7. hyperliquid:candles
     const candles = await client.getHyperliquidCandles({ coin: 'BTC', interval: '1h', limit: 12 });
     assert.equal(candles.length, 12);
     console.log(
-      `[7/10] PASS hyperliquid:candles(BTC, 1h, 12) -> ${candles.length} bars, last close ${candles[candles.length - 1]?.close}`,
+      `[7/13] PASS hyperliquid:candles(BTC, 1h, 12) -> ${candles.length} bars, last close ${candles[candles.length - 1]?.close}`,
     );
 
     // 8. hyperliquid:account
     const account = await client.getHyperliquidAccount(HLP_VAULT_ADDRESS);
     assert.ok(account.accountValue > 0);
     console.log(
-      `[8/10] PASS hyperliquid:account -> HLP value $${account.accountValue.toFixed(2)}`,
+      `[8/13] PASS hyperliquid:account -> HLP value $${account.accountValue.toFixed(2)}`,
     );
 
     // 9. Strict input validation across events
@@ -135,9 +135,43 @@ async function main(): Promise<void> {
     );
     await expectReject(() => client.getHyperliquidAccount('not-an-address'), 'invalid address');
     await expectReject(() => client.subscribeMids([]), 'empty mids subscribe');
-    console.log('[9/10] PASS validation -> 8 invalid input cases cleanly rejected');
+    console.log('[9/13] PASS validation -> 8 invalid input cases cleanly rejected');
 
-    // 10. Live Hyperliquid WebSocket room fanout over Socket.IO + idle teardown + CLI flags
+    // 10. prices:summary across all 10 active Siebly SDKs
+    const summary = await client.getPricesSummary({ symbol: 'BTC', timeoutMs: 10_000 });
+    assert.equal(summary.venueCount, 10);
+    assert.equal(summary.failedCount, 0);
+    assert.ok(summary.medianMidPrice !== null && summary.medianMidPrice > 0);
+    assert.ok(summary.fastestExchange !== null && summary.fastestLatencyMs !== null);
+    console.log(
+      `[10/13] PASS prices:summary(BTC) -> ${summary.venueCount}/10 ok, median ${summary.medianMidPrice}, spread ${summary.crossExchangeSpreadBps} bps, fastest ${summary.fastestExchange} (${summary.fastestLatencyMs}ms)`,
+    );
+
+    // 11. orderbook:imbalance on Hyperliquid BTC
+    const imbalance = await client.getOrderBookImbalance({
+      exchange: 'hyperliquid',
+      symbol: 'BTC',
+      depth: 10,
+    });
+    assert.equal(imbalance.exchange, 'hyperliquid');
+    assert.ok(imbalance.totalDepthUsd > 0);
+    assert.ok(imbalance.imbalanceRatio >= -1 && imbalance.imbalanceRatio <= 1);
+    console.log(
+      `[11/13] PASS orderbook:imbalance(hyperliquid, BTC, 10) -> side=${imbalance.side}, ratio=${imbalance.imbalanceRatio}, totalDepth=${imbalance.totalDepthUsd}`,
+    );
+
+    // 12. hyperliquid:funding-extremes with volume filter
+    const extremes = await client.getHyperliquidFundingExtremes({
+      limit: 3,
+      minDayVolumeUsd: 1_000_000,
+    });
+    assert.ok(extremes.evaluatedCount > 0);
+    assert.ok(extremes.topPositive.length + extremes.topNegative.length > 0);
+    console.log(
+      `[12/13] PASS hyperliquid:funding-extremes -> evaluated=${extremes.evaluatedCount}, topPos=${extremes.topPositive[0]?.coin ?? 'none'}, topNeg=${extremes.topNegative[0]?.coin ?? 'none'}`,
+    );
+
+    // 13. Live Hyperliquid WebSocket room fanout over Socket.IO + idle teardown + CLI flags
     const received = new Map<string, MidPriceCoinEvent>();
     const waitForTicks = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -180,7 +214,7 @@ async function main(): Promise<void> {
     assert.equal(cliBadExit, 2);
 
     console.log(
-      `[10/10] PASS mids:subscribe + CLI -> live BTC ${btcTick?.mid}, ETH ${ethTick?.mid}, idle relay stopped, CLI --help/--version/exit-2 ok`,
+      `[13/13] PASS mids:subscribe + CLI -> live BTC ${btcTick?.mid}, ETH ${ethTick?.mid}, idle relay stopped, CLI --help/--version/exit-2 ok`,
     );
   } finally {
     client.disconnect();

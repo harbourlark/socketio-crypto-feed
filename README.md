@@ -60,6 +60,7 @@ npm start
 Then open `http://127.0.0.1:3100` in your browser, or run the live mainnet end-to-end smoke suite:
 
 ```bash
+npm test
 npm run smoke
 ```
 
@@ -131,9 +132,12 @@ client.disconnect();
 | --- | --- | --- |
 | Client -> Server | `exchanges:list` | `AckResult<ReadonlyArray<ExchangeInfo>>` |
 | Client -> Server | `prices:compare` | `{ symbol, exchanges?, timeoutMs? }` -> `AckResult<ComparePricesResult>` |
-| Client -> Server | `orderbook:get` | `{ exchange, symbol, depth? }` -> `AckResult<NormalizedOrderBook>` |
-| Client -> Server | `hyperliquid:perps` | `{ coins? }` -> `AckResult<ReadonlyArray<HyperliquidPerp>>` |
-| Client -> Server | `hyperliquid:candles` | `{ coin, interval?, limit? }` -> `AckResult<ReadonlyArray<Candle>>` |
+| Client -> Server | `prices:summary` | `{ symbol, exchanges?, timeoutMs? }` | Median mid, spread bps, venue count, and fastest venue across up to 10 exchanges |
+| `orderbook:get` | `{ exchange, symbol, depth? }` -> `AckResult<NormalizedOrderBook>` |
+| Client -> Server | `orderbook:imbalance` | `{ exchange, symbol, depth? }` | Order book USD depth imbalance ratio (`-1..+1`) and dominant side |
+| `hyperliquid:perps` | `{ coins? }` -> `AckResult<ReadonlyArray<HyperliquidPerp>>` |
+| Client -> Server | `hyperliquid:funding-extremes` | `{ limit?, minDayVolumeUsd? }` | Top positive and negative Hyperliquid hourly funding rates and APRs |
+| `hyperliquid:candles` | `{ coin, interval?, limit? }` -> `AckResult<ReadonlyArray<Candle>>` |
 | Client -> Server | `hyperliquid:account` | `{ address }` -> `AckResult<HyperliquidAccount>` |
 | Client -> Server | `mids:subscribe` | `coins[]` -> `AckResult<{ subscribed }>` |
 | Client -> Server | `mids:unsubscribe` | `coins[]` -> `AckResult<{ unsubscribed }>` |

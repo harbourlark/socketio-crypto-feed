@@ -1,6 +1,6 @@
 {
   "name": "socketio-crypto-feed",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Typed Socket.IO v4 real-time crypto market-data server and client streaming live Hyperliquid WebSocket prices and multi-exchange order books across 10 exchanges, with zero API keys required.",
   "author": "harbourlark",
   "license": "MIT",
@@ -14,6 +14,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./analytics": {
+      "types": "./dist/analytics.d.ts",
+      "import": "./dist/analytics.js"
     },
     "./server": {
       "types": "./dist/server.d.ts",
@@ -32,9 +36,10 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/feed.test.mjs",
     "start": "node dist/cli.js",
     "smoke": "npm run build && node dist/smoke.js",
-    "prepublishOnly": "npm run typecheck && npm run build"
+    "prepublishOnly": "npm run typecheck && npm test"
   },
   "keywords": [
     "socket.io",

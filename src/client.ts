@@ -5,14 +5,19 @@ import type {
   ClientToServerEvents,
   ComparePricesRequest,
   ComparePricesResult,
+  CrossExchangeSpreadSummary,
   ExchangeInfo,
+  FeedStatusEvent,
   HyperliquidAccount,
   HyperliquidCandlesRequest,
+  HyperliquidFundingExtremes,
+  HyperliquidFundingExtremesRequest,
   HyperliquidPerp,
   HyperliquidPerpsRequest,
   MidPriceCoinEvent,
   MidPriceTick,
   NormalizedOrderBook,
+  OrderBookImbalance,
   OrderBookRequest,
   ServerToClientEvents,
 } from './types.js';
@@ -25,10 +30,15 @@ export interface CryptoFeedClient {
   readonly disconnect: () => void;
   readonly listExchanges: () => Promise<ReadonlyArray<ExchangeInfo>>;
   readonly comparePrices: (req: ComparePricesRequest) => Promise<ComparePricesResult>;
+  readonly getPricesSummary: (req: ComparePricesRequest) => Promise<CrossExchangeSpreadSummary>;
   readonly getOrderBook: (req: OrderBookRequest) => Promise<NormalizedOrderBook>;
+  readonly getOrderBookImbalance: (req: OrderBookRequest) => Promise<OrderBookImbalance>;
   readonly getHyperliquidPerps: (
     req?: HyperliquidPerpsRequest,
   ) => Promise<ReadonlyArray<HyperliquidPerp>>;
+  readonly getHyperliquidFundingExtremes: (
+    req?: HyperliquidFundingExtremesRequest,
+  ) => Promise<HyperliquidFundingExtremes>;
   readonly getHyperliquidCandles: (
     req: HyperliquidCandlesRequest,
   ) => Promise<ReadonlyArray<Candle>>;
@@ -37,6 +47,7 @@ export interface CryptoFeedClient {
   readonly unsubscribeMids: (coins: ReadonlyArray<string>) => Promise<ReadonlyArray<string>>;
   readonly onMidCoin: (handler: (event: MidPriceCoinEvent) => void) => () => void;
   readonly onMidUpdate: (handler: (tick: MidPriceTick) => void) => () => void;
+  readonly onFeedStatus: (handler: (status: FeedStatusEvent) => void) => () => void;
 }
 
 function unwrapAck<T>(res: AckResult<T>): T {
@@ -97,6 +108,16 @@ export function createCryptoFeedClient(url: string): CryptoFeedClient {
           }
         });
       }),
+    getPricesSummary: (req) =>
+      new Promise((resolve, reject) => {
+        socket.emit('prices:summary', req, (res) => {
+          try {
+            resolve(unwrapAck(res));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      }),
     getOrderBook: (req) =>
       new Promise((resolve, reject) => {
         socket.emit('orderbook:get', req, (res) => {
@@ -107,9 +128,29 @@ export function createCryptoFeedClient(url: string): CryptoFeedClient {
           }
         });
       }),
+    getOrderBookImbalance: (req) =>
+      new Promise((resolve, reject) => {
+        socket.emit('orderbook:imbalance', req, (res) => {
+          try {
+            resolve(unwrapAck(res));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      }),
     getHyperliquidPerps: (req = {}) =>
       new Promise((resolve, reject) => {
         socket.emit('hyperliquid:perps', req, (res) => {
+          try {
+            resolve(unwrapAck(res));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      }),
+    getHyperliquidFundingExtremes: (req = {}) =>
+      new Promise((resolve, reject) => {
+        socket.emit('hyperliquid:funding-extremes', req, (res) => {
           try {
             resolve(unwrapAck(res));
           } catch (err) {
@@ -167,6 +208,12 @@ export function createCryptoFeedClient(url: string): CryptoFeedClient {
       socket.on('mids:update', handler);
       return () => {
         socket.off('mids:update', handler);
+      };
+    },
+    onFeedStatus: (handler) => {
+      socket.on('feed:status', handler);
+      return () => {
+        socket.off('feed:status', handler);
       };
     },
   };
